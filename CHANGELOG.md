@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.1.0](https://github.com/quickdevel/n-cryptopro/compare/v1.0.0...v1.1.0) (2026-12-07)
+
+
+### Features
+
+* Добавлены RAII обертки для хэндлов ([e3f9850](https://github.com/quickdevel/n-cryptopro/commit/e3f9850e3eac195f1a7619cc82db6b9325af7cb1))
+
+
+### Bug Fixes
+
+* Исправлена опечатка в сообщениях об ошибках ([cc68454](https://github.com/quickdevel/n-cryptopro/commit/cc68454827ee9ce8d0164b58e03fa79aeaf79632))
+* Мелкие правки ([83059e6](https://github.com/quickdevel/n-cryptopro/commit/83059e619802e3d45d38f86a828644181001bc18))
+
 ## 1.0.0 (2023-03-29)
 
 
