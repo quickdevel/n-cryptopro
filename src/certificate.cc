@@ -91,7 +91,7 @@ Napi::Value Certificate::GetSubjectAttribute(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsString()) {
-    HandleArgumentError(env, "Type (string) excepted");
+    HandleArgumentError(env, "Type (string) expected");
     return env.Undefined();
   }
   Napi::String nsType = info[0].ToString();
@@ -108,7 +108,7 @@ Napi::Value Certificate::GetIssuerAttribute(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsString()) {
-    HandleArgumentError(env, "Type (string) excepted");
+    HandleArgumentError(env, "Type (string) expected");
     return env.Undefined();
   }
   Napi::String nsType = info[0].ToString();

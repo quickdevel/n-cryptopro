@@ -4,7 +4,7 @@ Napi::Value GetCertificates(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsString()) {
-    HandleArgumentError(env, "Store name (string) excepted");
+    HandleArgumentError(env, "Store name (string) expected");
     return env.Undefined();
   }
   Napi::String nsStoreName = info[0].ToString();
@@ -35,7 +35,7 @@ Napi::Value GetCertificateFromBuffer(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsBuffer()) {
-    HandleArgumentError(env, "Certificate (Buffer) excepted");
+    HandleArgumentError(env, "Certificate (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbCertificate = info[0].As<Napi::Buffer<uint8_t>>();
@@ -47,14 +47,14 @@ Napi::Value Hash(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsString()) {
-    HandleArgumentError(env, "Algorithm OID (string) excepted");
+    HandleArgumentError(env, "Algorithm OID (string) expected");
     return env.Undefined();
   }
   Napi::String nsAlgorithm = info[0].ToString();
   DWORD dwAlgId = CertOIDToAlgId(nsAlgorithm.Utf8Value().c_str());
 
   if (info.Length() < 2 || !info[1].IsBuffer()) {
-    HandleArgumentError(env, "Data (Buffer) excepted");
+    HandleArgumentError(env, "Data (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbData = info[1].As<Napi::Buffer<uint8_t>>();
@@ -116,21 +116,21 @@ Napi::Value SignHash(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsObject()) {
-    HandleArgumentError(env, "Certificate excepted");
+    HandleArgumentError(env, "Certificate expected");
     return env.Undefined();
   }
   Certificate *nCertificate = Napi::ObjectWrap<Certificate>::Unwrap(info[0].As<Napi::Object>());
   PCCERT_CONTEXT pCertContext = nCertificate->Context();
 
   if (info.Length() < 2 || !info[1].IsString()) {
-    HandleArgumentError(env, "Algorithm OID (string) excepted");
+    HandleArgumentError(env, "Algorithm OID (string) expected");
     return env.Undefined();
   }
   Napi::String nsAlgorithm = info[1].ToString();
   DWORD dwAlgId = CertOIDToAlgId(nsAlgorithm.Utf8Value().c_str());
 
   if (info.Length() < 3 || !info[2].IsBuffer()) {
-    HandleArgumentError(env, "Hash (Buffer) excepted");
+    HandleArgumentError(env, "Hash (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbHash = info[2].As<Napi::Buffer<uint8_t>>();
@@ -190,27 +190,27 @@ Napi::Value VerifyHashSignature(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsObject()) {
-    HandleArgumentError(env, "Certificate excepted");
+    HandleArgumentError(env, "Certificate expected");
     return env.Undefined();
   }
   Certificate *nCertificate = Napi::ObjectWrap<Certificate>::Unwrap(info[0].As<Napi::Object>());
   PCCERT_CONTEXT pCertContext = nCertificate->Context();
 
   if (info.Length() < 2 || !info[1].IsString()) {
-    HandleArgumentError(env, "Algorithm OID (string) excepted");
+    HandleArgumentError(env, "Algorithm OID (string) expected");
     return env.Undefined();
   }
   Napi::String nsAlgorithm = info[1].ToString();
   DWORD dwAlgId = CertOIDToAlgId(nsAlgorithm.Utf8Value().c_str());
 
   if (info.Length() < 3 || !info[2].IsBuffer()) {
-    HandleArgumentError(env, "Hash (Buffer) excepted");
+    HandleArgumentError(env, "Hash (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbHash = info[2].As<Napi::Buffer<uint8_t>>();
 
   if (info.Length() < 4 || !info[3].IsBuffer()) {
-    HandleArgumentError(env, "Signature (Buffer) excepted");
+    HandleArgumentError(env, "Signature (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbSignature = info[3].As<Napi::Buffer<uint8_t>>();
@@ -263,14 +263,14 @@ Napi::Value EncryptMessage(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsObject()) {
-    HandleArgumentError(env, "Certificate excepted");
+    HandleArgumentError(env, "Certificate expected");
     return env.Undefined();
   }
   Certificate *nCertificate = Napi::ObjectWrap<Certificate>::Unwrap(info[0].As<Napi::Object>());
   PCCERT_CONTEXT pCertContext = nCertificate->Context();
 
   if (info.Length() < 2 || !info[1].IsBuffer()) {
-    HandleArgumentError(env, "Message (Buffer) excepted");
+    HandleArgumentError(env, "Message (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbMessage = info[1].As<Napi::Buffer<uint8_t>>();
@@ -300,7 +300,7 @@ Napi::Value DecryptMessage(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsBuffer()) {
-    HandleArgumentError(env, "Message (Buffer) excepted");
+    HandleArgumentError(env, "Message (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbMessage = info[0].As<Napi::Buffer<uint8_t>>();
@@ -339,14 +339,14 @@ Napi::Value SignMessage(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsObject()) {
-    HandleArgumentError(env, "Certificate excepted");
+    HandleArgumentError(env, "Certificate expected");
     return env.Undefined();
   }
   Certificate *nCertificate = Napi::ObjectWrap<Certificate>::Unwrap(info[0].As<Napi::Object>());
   PCCERT_CONTEXT pCertContext = nCertificate->Context();
 
   if (info.Length() < 2 || !info[1].IsBuffer()) {
-    HandleArgumentError(env, "Message (Buffer) excepted");
+    HandleArgumentError(env, "Message (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbMessage = info[1].As<Napi::Buffer<uint8_t>>();
@@ -393,7 +393,7 @@ Napi::Value VerifyMessageSignature(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsBuffer()) {
-    HandleArgumentError(env, "Message (Buffer) excepted");
+    HandleArgumentError(env, "Message (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbMessage = info[0].As<Napi::Buffer<uint8_t>>();
@@ -425,13 +425,13 @@ Napi::Value VerifyDetachedMessageSignature(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
   if (info.Length() < 1 || !info[0].IsBuffer()) {
-    HandleArgumentError(env, "Signature (Buffer) excepted");
+    HandleArgumentError(env, "Signature (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbSignature = info[0].As<Napi::Buffer<uint8_t>>();
 
   if (info.Length() < 2 || !info[1].IsBuffer()) {
-    HandleArgumentError(env, "Message (Buffer) excepted");
+    HandleArgumentError(env, "Message (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbMessage = info[1].As<Napi::Buffer<uint8_t>>();
