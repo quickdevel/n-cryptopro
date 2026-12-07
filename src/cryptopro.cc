@@ -9,23 +9,19 @@ Napi::Value GetCertificates(const Napi::CallbackInfo& info) {
   }
   Napi::String nsStoreName = info[0].ToString();
 
-  HCERTSTORE hStore = CertOpenSystemStore(0, nsStoreName.Utf8Value().c_str());
-  if (!hStore) {
+  StoreHandle store;
+  store.h = CertOpenSystemStore(0, nsStoreName.Utf8Value().c_str());
+  if (!store.h) {
     HandleError(env, "Error on CertOpenStore");
     return env.Undefined();
   }
 
   Napi::Array nCertificates = Napi::Array::New(env);
 
-  uint16_t index = 0;
+  uint32_t index = 0;
   PCCERT_CONTEXT pCertContext = NULL;
-  while (pCertContext = CertEnumCertificatesInStore(hStore, pCertContext)) {
+  while ((pCertContext = CertEnumCertificatesInStore(store.h, pCertContext)) != NULL) {
     nCertificates[index++] = Certificate::FromContext(env, CertDuplicateCertificateContext(pCertContext));
-  }
-
-  if (!CertCloseStore(hStore, 0)) {
-    HandleError(env, "Error on CertCloseStore");
-    return env.Undefined();
   }
 
   return nCertificates;
@@ -43,218 +39,204 @@ Napi::Value GetCertificateFromBuffer(const Napi::CallbackInfo& info) {
   return Certificate::FromBuffer(env, nbCertificate);
 }
 
+// OID алгоритмов открытого ключа
+static const char *kOidGostR3410_2001 = "1.2.643.2.2.19";
+static const char *kOidGostR3410_2012_512 = "1.2.643.7.1.1.1.2";
+
+static DWORD ProviderTypeForCertificate(PCCERT_CONTEXT pCertContext) {
+  const char *szOid = pCertContext->pCertInfo->SubjectPublicKeyInfo.Algorithm.pszObjId;
+  if (szOid && strcmp(szOid, kOidGostR3410_2012_512) == 0) {
+    return PROV_GOST_2012_512;
+  }
+  if (szOid && strcmp(szOid, kOidGostR3410_2001) == 0) {
+    return PROV_GOST_2001_DH;
+  }
+  return PROV_GOST_2012_256;
+}
+
+static bool GetAlgIdArgument(Napi::Env env, Napi::Value value, ALG_ID *pAlgId) {
+  if (!value.IsString()) {
+    HandleArgumentError(env, "Algorithm OID (string) expected");
+    return false;
+  }
+
+  *pAlgId = CertOIDToAlgId(value.As<Napi::String>().Utf8Value().c_str());
+  if (!*pAlgId) {
+    HandleArgumentError(env, "Unknown algorithm OID");
+    return false;
+  }
+
+  return true;
+}
+
+// Создаёт объект хэша и устанавливает его значение, предварительно проверив длину
+static bool CreateHashWithValue(Napi::Env env, HCRYPTPROV hCryptProv, ALG_ID algId, Napi::Buffer<uint8_t> nbHash, HashHandle &hash) {
+  if (!CryptCreateHash(hCryptProv, algId, 0, 0, &hash.h)) {
+    HandleError(env, "Error on CryptCreateHash");
+    return false;
+  }
+
+  DWORD dwHashSize = 0;
+  DWORD dwHashSizeLength = sizeof(dwHashSize);
+  if (!CryptGetHashParam(hash.h, HP_HASHSIZE, (BYTE *)&dwHashSize, &dwHashSizeLength, 0)) {
+    HandleError(env, "Error on CryptGetHashParam:HP_HASHSIZE");
+    return false;
+  }
+
+  if (nbHash.Length() != dwHashSize) {
+    HandleArgumentError(env, "Hash length does not match the algorithm");
+    return false;
+  }
+
+  if (!CryptSetHashParam(hash.h, HP_HASHVAL, nbHash.Data(), 0)) {
+    HandleError(env, "Error on CryptSetHashParam");
+    return false;
+  }
+
+  return true;
+}
+
 Napi::Value Hash(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (info.Length() < 1 || !info[0].IsString()) {
-    HandleArgumentError(env, "Algorithm OID (string) expected");
+  ALG_ID algId = 0;
+  if (!GetAlgIdArgument(env, info[0], &algId)) {
     return env.Undefined();
   }
-  Napi::String nsAlgorithm = info[0].ToString();
-  DWORD dwAlgId = CertOIDToAlgId(nsAlgorithm.Utf8Value().c_str());
 
-  if (info.Length() < 2 || !info[1].IsBuffer()) {
+  if (!info[1].IsBuffer()) {
     HandleArgumentError(env, "Data (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbData = info[1].As<Napi::Buffer<uint8_t>>();
 
-  HCRYPTPROV hCryptProv = 0;
-  if (!CryptAcquireContext(&hCryptProv, NULL, NULL, PROV_GOST_2012_256, CRYPT_SILENT)) {
+  ProvHandle prov;
+  if (!CryptAcquireContext(&prov.h, NULL, NULL, PROV_GOST_2012_256, CRYPT_VERIFYCONTEXT | CRYPT_SILENT)) {
     HandleError(env, "Error on CryptAcquireContext");
     return env.Undefined();
   }
 
-  HCRYPTHASH hHash = 0;
-  if (!CryptCreateHash(hCryptProv, dwAlgId, 0, 0, &hHash)) {
-    CryptReleaseContext(hCryptProv, 0);
+  HashHandle hash;
+  if (!CryptCreateHash(prov.h, algId, 0, 0, &hash.h)) {
     HandleError(env, "Error on CryptCreateHash");
     return env.Undefined();
   }
 
-  if (!CryptHashData(hHash, nbData.Data(), nbData.Length(), 0)) {
-    CryptDestroyHash(hHash);
-    CryptReleaseContext(hCryptProv, 0);
+  if (!CryptHashData(hash.h, nbData.Data(), (DWORD)nbData.Length(), 0)) {
     HandleError(env, "Error on CryptHashData");
     return env.Undefined();
   }
 
   DWORD dwHashLength = 0;
   DWORD dwHashLengthSize = sizeof(dwHashLength);
-  if (!CryptGetHashParam(hHash, HP_HASHSIZE, (BYTE *)&dwHashLength, &dwHashLengthSize, 0)) {
-    CryptDestroyHash(hHash);
-    CryptReleaseContext(hCryptProv, 0);
+  if (!CryptGetHashParam(hash.h, HP_HASHSIZE, (BYTE *)&dwHashLength, &dwHashLengthSize, 0)) {
     HandleError(env, "Error on CryptGetHashParam:HP_HASHSIZE");
     return env.Undefined();
   }
 
-  BYTE *bHashValue = (BYTE *)malloc(dwHashLength);
-  if (!CryptGetHashParam(hHash, HP_HASHVAL, bHashValue, &dwHashLength, 0)) {
-    CryptDestroyHash(hHash);
-    CryptReleaseContext(hCryptProv, 0);
+  Napi::Buffer<uint8_t> nbHash = Napi::Buffer<uint8_t>::New(env, dwHashLength);
+  if (!CryptGetHashParam(hash.h, HP_HASHVAL, nbHash.Data(), &dwHashLength, 0)) {
     HandleError(env, "Error on CryptGetHashParam:HP_HASHVAL");
     return env.Undefined();
   }
 
-  Napi::Buffer<uint8_t> nbHash = Napi::Buffer<uint8_t>::New(env, bHashValue, dwHashLength);
-
-  if (!CryptDestroyHash(hHash)) {
-    CryptReleaseContext(hCryptProv, 0);
-    HandleError(env, "Error on CryptDestroyHash");
-    return env.Undefined();
-  }
-
-  if (!CryptReleaseContext(hCryptProv, 0)) {
-    HandleError(env, "Error on CryptReleaseContext");
-    return env.Undefined();
-  }
-
-  return nbHash;
+  return TrimBuffer(env, nbHash, dwHashLength);
 }
 
 Napi::Value SignHash(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (info.Length() < 1 || !info[0].IsObject()) {
+  Certificate *nCertificate = Certificate::FromValue(info[0]);
+  if (!nCertificate) {
     HandleArgumentError(env, "Certificate expected");
     return env.Undefined();
   }
-  Certificate *nCertificate = Napi::ObjectWrap<Certificate>::Unwrap(info[0].As<Napi::Object>());
   PCCERT_CONTEXT pCertContext = nCertificate->Context();
 
-  if (info.Length() < 2 || !info[1].IsString()) {
-    HandleArgumentError(env, "Algorithm OID (string) expected");
+  ALG_ID algId = 0;
+  if (!GetAlgIdArgument(env, info[1], &algId)) {
     return env.Undefined();
   }
-  Napi::String nsAlgorithm = info[1].ToString();
-  DWORD dwAlgId = CertOIDToAlgId(nsAlgorithm.Utf8Value().c_str());
 
-  if (info.Length() < 3 || !info[2].IsBuffer()) {
+  if (!info[2].IsBuffer()) {
     HandleArgumentError(env, "Hash (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbHash = info[2].As<Napi::Buffer<uint8_t>>();
 
-  HCRYPTPROV hCryptProv = 0;
+  ProvHandle prov;
   DWORD dwKeySpec = 0;
-  if (!CryptAcquireCertificatePrivateKey(pCertContext, CRYPT_ACQUIRE_SILENT_FLAG, NULL, &hCryptProv, &dwKeySpec, FALSE)) {
-    HandleError(env, "Error on CryptAcquireContext");
+  if (!AcquireCertificatePrivateKey(pCertContext, &prov.h, &dwKeySpec)) {
+    HandleError(env, "Error on CryptAcquireCertificatePrivateKey");
     return env.Undefined();
   }
 
-  HCRYPTHASH hHash = 0;
-  if (!CryptCreateHash(hCryptProv, dwAlgId, 0, 0, &hHash)) {
-    CryptReleaseContext(hCryptProv, 0);
-    HandleError(env, "Error on CryptCreateHash");
+  HashHandle hash;
+  if (!CreateHashWithValue(env, prov.h, algId, nbHash, hash)) {
     return env.Undefined();
   }
 
-  if (!CryptSetHashParam(hHash, HP_HASHVAL, nbHash.Data(), 0)) {
-    CryptDestroyHash(hHash);
-    CryptReleaseContext(hCryptProv, 0);
-    HandleError(env, "Error on CryptSetHashParam");
-    return env.Undefined();
-  }
-
-  DWORD dwSignatureLength;
-  if (!CryptSignHash(hHash, dwKeySpec, NULL, 0, NULL, &dwSignatureLength)) {
-    CryptDestroyHash(hHash);
-    CryptReleaseContext(hCryptProv, 0);
+  DWORD dwSignatureLength = 0;
+  if (!CryptSignHash(hash.h, dwKeySpec, NULL, 0, NULL, &dwSignatureLength)) {
     HandleError(env, "Error on CryptSignHash:1");
     return env.Undefined();
   }
 
   Napi::Buffer<uint8_t> nbSignature = Napi::Buffer<uint8_t>::New(env, dwSignatureLength);
-  if (!CryptSignHash(hHash, dwKeySpec, NULL, 0, nbSignature.Data(), &dwSignatureLength)) {
-    CryptDestroyHash(hHash);
-    CryptReleaseContext(hCryptProv, 0);
+  if (!CryptSignHash(hash.h, dwKeySpec, NULL, 0, nbSignature.Data(), &dwSignatureLength)) {
     HandleError(env, "Error on CryptSignHash:2");
     return env.Undefined();
   }
 
-  if (!CryptDestroyHash(hHash)) {
-    CryptReleaseContext(hCryptProv, 0);
-    HandleError(env, "Error on CryptDestroyHash");
-    return env.Undefined();
-  }
-
-  if (!CryptReleaseContext(hCryptProv, 0)) {
-    HandleError(env, "Error on CryptReleaseContext");
-    return env.Undefined();
-  }
-
-  return nbSignature;
+  return TrimBuffer(env, nbSignature, dwSignatureLength);
 }
 
 Napi::Value VerifyHashSignature(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (info.Length() < 1 || !info[0].IsObject()) {
+  Certificate *nCertificate = Certificate::FromValue(info[0]);
+  if (!nCertificate) {
     HandleArgumentError(env, "Certificate expected");
     return env.Undefined();
   }
-  Certificate *nCertificate = Napi::ObjectWrap<Certificate>::Unwrap(info[0].As<Napi::Object>());
   PCCERT_CONTEXT pCertContext = nCertificate->Context();
 
-  if (info.Length() < 2 || !info[1].IsString()) {
-    HandleArgumentError(env, "Algorithm OID (string) expected");
+  ALG_ID algId = 0;
+  if (!GetAlgIdArgument(env, info[1], &algId)) {
     return env.Undefined();
   }
-  Napi::String nsAlgorithm = info[1].ToString();
-  DWORD dwAlgId = CertOIDToAlgId(nsAlgorithm.Utf8Value().c_str());
 
-  if (info.Length() < 3 || !info[2].IsBuffer()) {
+  if (!info[2].IsBuffer()) {
     HandleArgumentError(env, "Hash (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbHash = info[2].As<Napi::Buffer<uint8_t>>();
 
-  if (info.Length() < 4 || !info[3].IsBuffer()) {
+  if (!info[3].IsBuffer()) {
     HandleArgumentError(env, "Signature (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbSignature = info[3].As<Napi::Buffer<uint8_t>>();
 
-  HCRYPTPROV hCryptProv = 0;
-  if (!CryptAcquireCertificatePrivateKey(pCertContext, CRYPT_ACQUIRE_SILENT_FLAG, NULL, &hCryptProv, NULL, FALSE)) {
+  // Для проверки подписи закрытый ключ не нужен - используем контекст без контейнера
+  ProvHandle prov;
+  if (!CryptAcquireContext(&prov.h, NULL, NULL, ProviderTypeForCertificate(pCertContext), CRYPT_VERIFYCONTEXT | CRYPT_SILENT)) {
     HandleError(env, "Error on CryptAcquireContext");
     return env.Undefined();
   }
 
-  HCRYPTHASH hHash = 0;
-  if (!CryptCreateHash(hCryptProv, dwAlgId, 0, 0, &hHash)) {
-    CryptReleaseContext(hCryptProv, 0);
-    HandleError(env, "Error on CryptCreateHash");
+  HashHandle hash;
+  if (!CreateHashWithValue(env, prov.h, algId, nbHash, hash)) {
     return env.Undefined();
   }
 
-  if (!CryptSetHashParam(hHash, HP_HASHVAL, nbHash.Data(), 0)) {
-    CryptDestroyHash(hHash);
-    CryptReleaseContext(hCryptProv, 0);
-    HandleError(env, "Error on CryptSetHashParam");
-    return env.Undefined();
-  }
-
-  HCRYPTKEY hPubKey = 0;
-  if (!CryptImportPublicKeyInfo(hCryptProv, pCertContext->dwCertEncodingType, &pCertContext->pCertInfo->SubjectPublicKeyInfo, &hPubKey)) {
-    CryptDestroyHash(hHash);
-    CryptReleaseContext(hCryptProv, 0);
+  KeyHandle pubKey;
+  if (!CryptImportPublicKeyInfo(prov.h, pCertContext->dwCertEncodingType, &pCertContext->pCertInfo->SubjectPublicKeyInfo, &pubKey.h)) {
     HandleError(env, "Error on CryptImportPublicKeyInfo");
     return env.Undefined();
   }
 
-  bool bResult = CryptVerifySignature(hHash, nbSignature.Data(), nbSignature.Length(), hPubKey, NULL, 0);
-
-  if (!CryptDestroyHash(hHash)) {
-    CryptReleaseContext(hCryptProv, 0);
-    HandleError(env, "Error on CryptDestroyHash");
-    return env.Undefined();
-  }
-
-  if (!CryptReleaseContext(hCryptProv, 0)) {
-    HandleError(env, "Error on CryptReleaseContext");
-    return env.Undefined();
-  }
+  bool bResult = CryptVerifySignature(hash.h, nbSignature.Data(), (DWORD)nbSignature.Length(), pubKey.h, NULL, 0);
 
   return Napi::Boolean::New(env, bResult);
 }
@@ -262,14 +244,14 @@ Napi::Value VerifyHashSignature(const Napi::CallbackInfo& info) {
 Napi::Value EncryptMessage(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (info.Length() < 1 || !info[0].IsObject()) {
+  Certificate *nCertificate = Certificate::FromValue(info[0]);
+  if (!nCertificate) {
     HandleArgumentError(env, "Certificate expected");
     return env.Undefined();
   }
-  Certificate *nCertificate = Napi::ObjectWrap<Certificate>::Unwrap(info[0].As<Napi::Object>());
   PCCERT_CONTEXT pCertContext = nCertificate->Context();
 
-  if (info.Length() < 2 || !info[1].IsBuffer()) {
+  if (!info[1].IsBuffer()) {
     HandleArgumentError(env, "Message (Buffer) expected");
     return env.Undefined();
   }
@@ -282,54 +264,59 @@ Napi::Value EncryptMessage(const Napi::CallbackInfo& info) {
   cryptEncryptMessagePara.ContentEncryptionAlgorithm.pszObjId = const_cast<LPSTR>(szOID_CP_GOST_28147);
 
   DWORD dwEncryptedMessageLength = 0;
-  if (!CryptEncryptMessage(&cryptEncryptMessagePara, 1, &pCertContext, nbMessage.Data(), nbMessage.Length(), NULL, &dwEncryptedMessageLength)) {
+  if (!CryptEncryptMessage(&cryptEncryptMessagePara, 1, &pCertContext, nbMessage.Data(), (DWORD)nbMessage.Length(), NULL, &dwEncryptedMessageLength)) {
     HandleError(env, "Error on CryptEncryptMessage:1");
     return env.Undefined();
   }
 
   Napi::Buffer<uint8_t> nbEncryptedMessage = Napi::Buffer<uint8_t>::New(env, dwEncryptedMessageLength);
-  if (!CryptEncryptMessage(&cryptEncryptMessagePara, 1, &pCertContext, nbMessage.Data(), nbMessage.Length(), nbEncryptedMessage.Data(), &dwEncryptedMessageLength)) {
+  if (!CryptEncryptMessage(&cryptEncryptMessagePara, 1, &pCertContext, nbMessage.Data(), (DWORD)nbMessage.Length(), nbEncryptedMessage.Data(), &dwEncryptedMessageLength)) {
     HandleError(env, "Error on CryptEncryptMessage:2");
     return env.Undefined();
   }
 
-  return nbEncryptedMessage;
+  return TrimBuffer(env, nbEncryptedMessage, dwEncryptedMessageLength);
 }
 
 Napi::Value DecryptMessage(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (info.Length() < 1 || !info[0].IsBuffer()) {
+  if (!info[0].IsBuffer()) {
     HandleArgumentError(env, "Message (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbMessage = info[0].As<Napi::Buffer<uint8_t>>();
 
-  HCERTSTORE hStore = CertOpenSystemStore(0, "MY");
+  StoreHandle store;
+  store.h = CertOpenSystemStore(0, "MY");
+  if (!store.h) {
+    HandleError(env, "Error on CertOpenSystemStore");
+    return env.Undefined();
+  }
 
   CRYPT_DECRYPT_MESSAGE_PARA cryptDecryptMessagePara = { sizeof(cryptDecryptMessagePara) };
   cryptDecryptMessagePara.dwMsgAndCertEncodingType = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
   cryptDecryptMessagePara.cCertStore = 1;
-  cryptDecryptMessagePara.rghCertStore = &hStore;
+  cryptDecryptMessagePara.rghCertStore = &store.h;
 
-  PCCERT_CONTEXT pCertContext = NULL;
   DWORD dwDecryptedMessageLength = 0;
-  if (!CryptDecryptMessage(&cryptDecryptMessagePara, nbMessage.Data(), nbMessage.Length(), NULL, &dwDecryptedMessageLength, &pCertContext)) {
+  if (!CryptDecryptMessage(&cryptDecryptMessagePara, nbMessage.Data(), (DWORD)nbMessage.Length(), NULL, &dwDecryptedMessageLength, NULL)) {
     HandleError(env, "Error on CryptDecryptMessage:1");
     return env.Undefined();
   }
 
+  CertContextHandle cert;
   Napi::Buffer<uint8_t> nbDecryptedMessage = Napi::Buffer<uint8_t>::New(env, dwDecryptedMessageLength);
-  if (!CryptDecryptMessage(&cryptDecryptMessagePara, nbMessage.Data(), nbMessage.Length(), nbDecryptedMessage.Data(), &dwDecryptedMessageLength, &pCertContext)) {
+  if (!CryptDecryptMessage(&cryptDecryptMessagePara, nbMessage.Data(), (DWORD)nbMessage.Length(), nbDecryptedMessage.Data(), &dwDecryptedMessageLength, &cert.h)) {
     HandleError(env, "Error on CryptDecryptMessage:2");
     return env.Undefined();
   }
 
   Napi::Object nResult = Napi::Object::New(env);
-  nResult.Set("data", nbDecryptedMessage);
+  nResult.Set("data", TrimBuffer(env, nbDecryptedMessage, dwDecryptedMessageLength));
 
-  if (pCertContext) {
-    nResult.Set("certificate", Certificate::FromContext(env, pCertContext));
+  if (cert.h) {
+    nResult.Set("certificate", Certificate::FromContext(env, cert.Release()));
   }
 
   return nResult;
@@ -338,14 +325,14 @@ Napi::Value DecryptMessage(const Napi::CallbackInfo& info) {
 Napi::Value SignMessage(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (info.Length() < 1 || !info[0].IsObject()) {
+  Certificate *nCertificate = Certificate::FromValue(info[0]);
+  if (!nCertificate) {
     HandleArgumentError(env, "Certificate expected");
     return env.Undefined();
   }
-  Certificate *nCertificate = Napi::ObjectWrap<Certificate>::Unwrap(info[0].As<Napi::Object>());
   PCCERT_CONTEXT pCertContext = nCertificate->Context();
 
-  if (info.Length() < 2 || !info[1].IsBuffer()) {
+  if (!info[1].IsBuffer()) {
     HandleArgumentError(env, "Message (Buffer) expected");
     return env.Undefined();
   }
@@ -386,13 +373,13 @@ Napi::Value SignMessage(const Napi::CallbackInfo& info) {
     return env.Undefined();
   }
 
-  return nbSignature;
+  return TrimBuffer(env, nbSignature, dwSignatureLength);
 }
 
 Napi::Value VerifyMessageSignature(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (info.Length() < 1 || !info[0].IsBuffer()) {
+  if (!info[0].IsBuffer()) {
     HandleArgumentError(env, "Message (Buffer) expected");
     return env.Undefined();
   }
@@ -401,21 +388,28 @@ Napi::Value VerifyMessageSignature(const Napi::CallbackInfo& info) {
   CRYPT_VERIFY_MESSAGE_PARA cryptVerifyMessagePara = { sizeof (CRYPT_VERIFY_MESSAGE_PARA) };
   cryptVerifyMessagePara.dwMsgAndCertEncodingType = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
 
-  // Проверка подписи
-  DWORD dwDataLength = 0;
-  PCCERT_CONTEXT pCertContext = NULL;
-  bool bIsValid = CryptVerifyMessageSignature(&cryptVerifyMessagePara, 0, nbMessage.Data(), nbMessage.Length(), NULL, &dwDataLength, &pCertContext);
-
-  Napi::Buffer<uint8_t> nbData = Napi::Buffer<uint8_t>::New(env, dwDataLength);
-  CryptVerifyMessageSignature(&cryptVerifyMessagePara, 0, nbMessage.Data(), nbMessage.Length(), nbData.Data(), &dwDataLength, &pCertContext);
-
   Napi::Object nVerifyResult = Napi::Object::New(env);
 
-  nVerifyResult.Set("isValid", bIsValid);
-  nVerifyResult.Set("certificate", Certificate::FromContext(env, pCertContext));
+  // Получение размера данных
+  DWORD dwDataLength = 0;
+  if (!CryptVerifyMessageSignature(&cryptVerifyMessagePara, 0, nbMessage.Data(), (DWORD)nbMessage.Length(), NULL, &dwDataLength, NULL)) {
+    nVerifyResult.Set("isValid", false);
+    return nVerifyResult;
+  }
 
-  if (dwDataLength > 0) {
-    nVerifyResult.Set("data", nbData);
+  // Проверка подписи и извлечение данных
+  CertContextHandle cert;
+  Napi::Buffer<uint8_t> nbData = Napi::Buffer<uint8_t>::New(env, dwDataLength);
+  bool bIsValid = CryptVerifyMessageSignature(&cryptVerifyMessagePara, 0, nbMessage.Data(), (DWORD)nbMessage.Length(), nbData.Data(), &dwDataLength, &cert.h);
+
+  nVerifyResult.Set("isValid", bIsValid);
+
+  if (cert.h) {
+    nVerifyResult.Set("certificate", Certificate::FromContext(env, cert.Release()));
+  }
+
+  if (bIsValid && dwDataLength > 0) {
+    nVerifyResult.Set("data", TrimBuffer(env, nbData, dwDataLength));
   }
 
   return nVerifyResult;
@@ -424,13 +418,13 @@ Napi::Value VerifyMessageSignature(const Napi::CallbackInfo& info) {
 Napi::Value VerifyDetachedMessageSignature(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (info.Length() < 1 || !info[0].IsBuffer()) {
+  if (!info[0].IsBuffer()) {
     HandleArgumentError(env, "Signature (Buffer) expected");
     return env.Undefined();
   }
   Napi::Buffer<uint8_t> nbSignature = info[0].As<Napi::Buffer<uint8_t>>();
 
-  if (info.Length() < 2 || !info[1].IsBuffer()) {
+  if (!info[1].IsBuffer()) {
     HandleArgumentError(env, "Message (Buffer) expected");
     return env.Undefined();
   }
@@ -443,15 +437,15 @@ Napi::Value VerifyDetachedMessageSignature(const Napi::CallbackInfo& info) {
   DWORD tmpMessageLengthArray[] = { (DWORD)nbMessage.Length() };
 
   // Проверка подписи
-  PCCERT_CONTEXT pCertContext = NULL;
-  bool bIsValid = CryptVerifyDetachedMessageSignature(&cryptVerifyMessagePara, 0, nbSignature.Data(), nbSignature.Length(), 1, tmpMessageArray, tmpMessageLengthArray, &pCertContext);
+  CertContextHandle cert;
+  bool bIsValid = CryptVerifyDetachedMessageSignature(&cryptVerifyMessagePara, 0, nbSignature.Data(), (DWORD)nbSignature.Length(), 1, tmpMessageArray, tmpMessageLengthArray, &cert.h);
 
   Napi::Object nResult = Napi::Object::New(env);
 
   nResult.Set("isValid", Napi::Boolean::New(env, bIsValid));
 
-  if (bIsValid) {
-    nResult.Set("certificate", Certificate::FromContext(env, pCertContext));
+  if (bIsValid && cert.h) {
+    nResult.Set("certificate", Certificate::FromContext(env, cert.Release()));
   }
 
   return nResult;

@@ -12,6 +12,7 @@ public:
 
   static Napi::Value FromContext(Napi::Env env, PCCERT_CONTEXT pCertContext);
   static Napi::Value FromBuffer(Napi::Env env, Napi::Buffer<uint8_t> nbBuffer);
+  static Certificate* FromValue(Napi::Value value);
 
   Certificate(const Napi::CallbackInfo &info);
   ~Certificate();

@@ -20,15 +20,22 @@ void Provider::Init(Napi::Env env, Napi::Object exports) {
   exports.Set(Napi::String::New(env, "PROV_GOST_2012_512"), Napi::Number::New(env, PROV_GOST_2012_512));
 }
 
-Provider::Provider(const Napi::CallbackInfo& info) : Napi::ObjectWrap<Provider>(info) {
+Provider::Provider(const Napi::CallbackInfo& info) : Napi::ObjectWrap<Provider>(info), hCryptProv_(0) {
   Napi::Env env = info.Env();
   Napi::HandleScope scope(env);
+
+  if (info.Length() < 1 || !info[0].IsExternal()) {
+    HandleArgumentError(env, "Provider can not be constructed directly");
+    return;
+  }
 
   hCryptProv_ = *info[0].As<Napi::External<HCRYPTPROV>>().Data();
 };
 
 Provider::~Provider() {
-  CryptReleaseContext(hCryptProv_, 0);
+  if (hCryptProv_) {
+    CryptReleaseContext(hCryptProv_, 0);
+  }
 }
 
 Napi::Value Provider::FromContext(Napi::Env env, HCRYPTPROV hCryptProv) {
@@ -47,8 +54,8 @@ Napi::Value Provider::Open(Napi::Env env, Napi::Number nProviderType, Napi::Stri
 
 Napi::Value Provider::FromCertContext(Napi::Env env, PCCERT_CONTEXT pCertContext) {
   HCRYPTPROV hCryptProv;
-  if (!CryptAcquireCertificatePrivateKey(pCertContext, CRYPT_ACQUIRE_SILENT_FLAG, NULL, &hCryptProv, NULL, FALSE)) {
-    HandleError(env, "Error on CryptAcquireContext");
+  if (!AcquireCertificatePrivateKey(pCertContext, &hCryptProv, NULL)) {
+    HandleError(env, "Error on CryptAcquireCertificatePrivateKey");
     return env.Undefined();
   }
 

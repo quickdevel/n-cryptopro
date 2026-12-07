@@ -2,6 +2,8 @@
 
 Napi::FunctionReference Certificate::constructor;
 
+static const napi_type_tag kCertificateTypeTag = { 0x6e2d63727970746fULL, 0x70726f2d63657274ULL };
+
 void Certificate::Init(Napi::Env env, Napi::Object exports) {
   Napi::HandleScope scope(env);
 
@@ -40,15 +42,37 @@ void Certificate::Init(Napi::Env env, Napi::Object exports) {
   exports.Set(Napi::String::New(env, "OID_OGRNIP"), Napi::String::New(env, szOID_OGRNIP));
 }
 
-Certificate::Certificate(const Napi::CallbackInfo& info) : Napi::ObjectWrap<Certificate>(info) {
+Certificate::Certificate(const Napi::CallbackInfo& info) : Napi::ObjectWrap<Certificate>(info), pContext_(NULL) {
   Napi::Env env = info.Env();
   Napi::HandleScope scope(env);
 
+  if (info.Length() < 1 || !info[0].IsExternal()) {
+    HandleArgumentError(env, "Certificate can not be constructed directly");
+    return;
+  }
+
   this->pContext_ = *info[0].As<Napi::External<PCCERT_CONTEXT>>().Data();
+
+  info.This().As<Napi::Object>().TypeTag(&kCertificateTypeTag);
 };
 
 Certificate::~Certificate() {
-  CertFreeCertificateContext(pContext_);
+  if (pContext_) {
+    CertFreeCertificateContext(pContext_);
+  }
+}
+
+Certificate* Certificate::FromValue(Napi::Value value) {
+  if (!value.IsObject() || !value.As<Napi::Object>().CheckTypeTag(&kCertificateTypeTag)) {
+    return nullptr;
+  }
+
+  Certificate *pCertificate = Napi::ObjectWrap<Certificate>::Unwrap(value.As<Napi::Object>());
+  if (!pCertificate || !pCertificate->pContext_) {
+    return nullptr;
+  }
+
+  return pCertificate;
 }
 
 Napi::Value Certificate::FromContext(Napi::Env env, PCCERT_CONTEXT pCertContext) {
@@ -152,13 +176,12 @@ Napi::Value Certificate::GetValidPeriod(const Napi::CallbackInfo &info) {
 Napi::Value Certificate::VerifyChain(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  PCCERT_CHAIN_CONTEXT pChainContext = NULL;
+  ChainHandle chain;
   CERT_CHAIN_PARA certChainPara = { sizeof(certChainPara) };
 
   // TODO: Уточнить проверяемые условия
   // https://docs.cryptopro.ru/pkivalidator/reference/certverifycertificatechainpolicy-extension/samples
-  CertGetCertificateChain(NULL, pContext_, NULL, NULL, &certChainPara, CERT_CHAIN_CACHE_END_CERT | CERT_CHAIN_REVOCATION_CHECK_CHAIN, NULL, &pChainContext);
-  if (!pChainContext) {
+  if (!CertGetCertificateChain(NULL, pContext_, NULL, NULL, &certChainPara, CERT_CHAIN_CACHE_END_CERT | CERT_CHAIN_REVOCATION_CHECK_CHAIN, NULL, &chain.h)) {
     HandleError(env, "Error on CertGetCertificateChain");
     return env.Undefined();
   }
@@ -166,13 +189,12 @@ Napi::Value Certificate::VerifyChain(const Napi::CallbackInfo& info) {
   CERT_CHAIN_POLICY_PARA certChainPolicyPara = { sizeof(certChainPolicyPara) };
   CERT_CHAIN_POLICY_STATUS certChainPolicyStatus = { sizeof(certChainPolicyStatus) };
 
-  CertVerifyCertificateChainPolicy(NULL, pChainContext, &certChainPolicyPara, &certChainPolicyStatus);
-
-  if (certChainPolicyStatus.dwError) {
-    return Napi::Boolean::New(env, false);
+  if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_BASE, chain.h, &certChainPolicyPara, &certChainPolicyStatus)) {
+    HandleError(env, "Error on CertVerifyCertificateChainPolicy");
+    return env.Undefined();
   }
-  
-  return Napi::Boolean::New(env, true);
+
+  return Napi::Boolean::New(env, certChainPolicyStatus.dwError == 0);
 }
 
 Napi::Value Certificate::GetProvider(const Napi::CallbackInfo& info) {

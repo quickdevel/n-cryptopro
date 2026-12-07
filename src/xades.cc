@@ -22,11 +22,11 @@ void XAdES::Init(Napi::Env env, Napi::Object exports) {
 Napi::Value XAdES::SignMessage(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (info.Length() < 1 || !info[0].IsObject()) {
+  Certificate *nCertificate = Certificate::FromValue(info[0]);
+  if (!nCertificate) {
     HandleArgumentError(env, "Certificate expected");
     return env.Undefined();
   }
-  Certificate *nCertificate = Napi::ObjectWrap<Certificate>::Unwrap(info[0].As<Napi::Object>());
   PCCERT_CONTEXT pCertContext = nCertificate->Context();
 
   if (info.Length() < 2 || !info[1].IsBuffer()) {
@@ -85,12 +85,14 @@ Napi::Value XAdES::VerifyMessageSignature(const Napi::CallbackInfo& info) {
   }
   Napi::Buffer<uint8_t> nbMessage = info[0].As<Napi::Buffer<uint8_t>>();
 
+  std::string sXPath;
   char *pcXPath = NULL;
   DWORD dwSignatureType = 0;
   if (info.Length() >= 2 && info[1].IsObject()) {
     Napi::Object nOptions = info[1].ToObject();
     if (nOptions.Get("xpath").IsString()) {
-      pcXPath = (char *)nOptions.Get("xpath").ToString().Utf8Value().c_str();
+      sXPath = nOptions.Get("xpath").ToString().Utf8Value();
+      pcXPath = const_cast<char*>(sXPath.c_str());
     }
     if (nOptions.Get("type").IsNumber()) {
       dwSignatureType = nOptions.Get("type").ToNumber().Uint32Value();
@@ -112,7 +114,7 @@ Napi::Value XAdES::VerifyMessageSignature(const Napi::CallbackInfo& info) {
 
   Napi::Array naVerifyResults = Napi::Array::New(env, pVerifyInfo->cbCount);
 
-  for (uint16_t i = 0; i < pVerifyInfo->cbCount; i++) {
+  for (DWORD i = 0; i < pVerifyInfo->cbCount; i++) {
     Napi::Object nVerifyResult = Napi::Object::New(env);
 
     nVerifyResult.Set(Napi::String::New(env, "isValid"), Napi::Boolean::New(env, pVerifyInfo->pXadesVerificationInfo[i].dwStatus == XADES_VERIFY_SUCCESS));

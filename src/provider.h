@@ -15,11 +15,10 @@ public:
 
   Provider(const Napi::CallbackInfo &info);
   ~Provider();
-  HCRYPTHASH CryptProv() const { return hCryptProv_; }
+  HCRYPTPROV CryptProv() const { return hCryptProv_; }
 
   Napi::Value GetName(const Napi::CallbackInfo &info);
   Napi::Value GetContainerName(const Napi::CallbackInfo &info);
-  Napi::Value GetCertificates(const Napi::CallbackInfo& info);
 
 private:
   static Napi::FunctionReference constructor;

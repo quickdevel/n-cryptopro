@@ -18,11 +18,11 @@ void CAdES::Init(Napi::Env env, Napi::Object exports) {
 Napi::Value CAdES::SignMessage(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (info.Length() < 1 || !info[0].IsObject()) {
+  Certificate *nCertificate = Certificate::FromValue(info[0]);
+  if (!nCertificate) {
     HandleArgumentError(env, "Certificate expected");
     return env.Undefined();
   }
-  Certificate *nCertificate = Napi::ObjectWrap<Certificate>::Unwrap(info[0].As<Napi::Object>());
   PCCERT_CONTEXT pCertContext = nCertificate->Context();
 
   if (info.Length() < 2 || !info[1].IsBuffer()) {

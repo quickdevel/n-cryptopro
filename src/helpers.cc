@@ -64,6 +64,28 @@ std::string StringUtf8ToAcp(std::string inString)
 }
 
 
+Napi::Buffer<uint8_t> TrimBuffer(Napi::Env env, Napi::Buffer<uint8_t> nbBuffer, DWORD dwLength) {
+  if (dwLength >= nbBuffer.Length()) {
+    return nbBuffer;
+  }
+
+  return Napi::Buffer<uint8_t>::Copy(env, nbBuffer.Data(), dwLength);
+}
+
+BOOL AcquireCertificatePrivateKey(PCCERT_CONTEXT pCertContext, HCRYPTPROV *phCryptProv, DWORD *pdwKeySpec) {
+  BOOL fCallerFreeProv = FALSE;
+  if (!CryptAcquireCertificatePrivateKey(pCertContext, CRYPT_ACQUIRE_SILENT_FLAG, NULL, phCryptProv, pdwKeySpec, &fCallerFreeProv)) {
+    return FALSE;
+  }
+
+  // Если хэндл закэширован в контексте сертификата, освобождать его нельзя - берём собственную ссылку
+  if (!fCallerFreeProv && !CryptContextAddRef(*phCryptProv, NULL, 0)) {
+    return FALSE;
+  }
+
+  return TRUE;
+}
+
 double FileTimeToUnixTimeMs(FILETIME& ft) {
   LONGLONG date = static_cast<LONGLONG>(ft.dwHighDateTime) << 32 | ft.dwLowDateTime;
 

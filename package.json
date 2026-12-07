@@ -27,9 +27,12 @@
     "url": "https://github.com/quickdevel/n-cryptopro/issues"
   },
   "homepage": "https://github.com/quickdevel/n-cryptopro#readme",
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
     "bindings": "^1.5.0",
-    "node-addon-api": "^5.0.0"
+    "node-addon-api": "^8.9.2"
   },
   "devDependencies": {
     "@types/node": "^18.6.1",
